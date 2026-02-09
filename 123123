@@ -1,0 +1,1316 @@
+--Forsaken
+local BlockedExecutors = {
+    "wave",
+    "xeno", 
+    "solara",
+    "delta",
+    "comet",
+    "electron",
+    "jjsploit"
+}
+
+local function CheckExecutor()
+    local executorName = "Unknown"
+    pcall(function()
+        if identifyexecutor then
+            executorName = identifyexecutor()
+        elseif getexecutorname then
+            executorName = getexecutorname()
+        end
+    end)
+    local lowerName = string.lower(executorName)
+    for _, blocked in ipairs(BlockedExecutors) do
+        if string.find(lowerName, blocked) then
+            return false, executorName
+        end
+    end
+    return true, executorName
+end
+
+local execAllowed, execName = CheckExecutor()
+if not execAllowed then
+    return
+end
+
+local Security = {}
+
+Security.CheckHttpSpy = function()
+    local suspicious = false
+    pcall(function()
+        if getgenv().HttpSpy or getgenv().SimpleSpy or getgenv().RemoteSpy then
+            suspicious = true
+        end
+    end)
+    return not suspicious
+end
+
+Security.CheckHooks = function()
+    local safe = true
+    pcall(function()
+        local mt = getrawmetatable and getrawmetatable(game) or nil
+        if mt then
+            local nc = rawget(mt, "__namecall")
+            if nc then
+                local info = debug.info and debug.info(nc, "s") or ""
+                if string.find(info, "hook") or string.find(info, "spy") then
+                    safe = false
+                end
+            end
+        end
+    end)
+    return safe
+end
+
+Security.CheckEnvironment = function()
+    local safe = true
+    pcall(function()
+        local suspicious_globals = {"Hydroxide", "Dex", "RemoteSpy", "SimpleSpy", "HttpLogger"}
+        for _, name in ipairs(suspicious_globals) do
+            if getgenv()[name] or _G[name] then
+                safe = false
+                break
+            end
+        end
+    end)
+    return safe
+end
+
+Security.FullCheck = function()
+    return Security.CheckHttpSpy() and Security.CheckHooks() and Security.CheckEnvironment()
+end
+
+if not Security.FullCheck() then
+    return
+end
+
+local plrs = game:GetService("Players")
+local run = game:GetService("RunService")
+local core = game:GetService("CoreGui")
+local uis = game:GetService("UserInputService")
+local tweens = game:GetService("TweenService")
+local http = game:GetService("HttpService")
+local rep = game:GetService("ReplicatedStorage")
+local guiService = game:GetService("GuiService")
+local lp = plrs.LocalPlayer
+local cam = workspace.CurrentCamera
+
+local function getSafeGui()
+    local ok, res = pcall(function() return gethui() end)
+    if ok and res then return res end
+    return core
+end
+
+local function randomId()
+    local id = ""
+    pcall(function() id = http:GenerateGUID(false):sub(1, 8) end)
+    if id == "" then id = tostring(math.random(10000000, 99999999)) end
+    return id
+end
+
+local mainGui = Instance.new("ScreenGui")
+mainGui.Name = "System_" .. randomId()
+mainGui.ResetOnSpawn = false
+mainGui.IgnoreGuiInset = true
+mainGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() mainGui.Parent = core end)
+if not mainGui.Parent then mainGui.Parent = getSafeGui() end
+
+local cfg = {
+    playersEsp = true,
+    killersEsp = true,
+    generatorEsp = true,
+    toolsEsp = true,
+    toolSpawnsEsp = false,
+    ingameEsp = true,
+    watermark = true,
+    puzzleHelper = true,
+    infStamina = false,
+    showStaminaCounter = false
+}
+
+local staminaSettings = {
+    MaxStamina = 100,
+    MinStamina = -20,
+    StaminaGain = 100,
+    StaminaLoss = 0,
+    SprintSpeed = 26
+}
+
+local cache = {}
+local allHighlights = {}
+local conns = {}
+local unloaded = false
+local staminaModule = nil
+local originalStaminaValues = nil
+local puzzleDrawings = {}
+local lastPuzzleState = false
+
+local theme = {
+    bg = Color3.fromRGB(20, 20, 30),
+    bgLight = Color3.fromRGB(35, 35, 50),
+    bgLighter = Color3.fromRGB(45, 45, 60),
+    card = Color3.fromRGB(28, 28, 38),
+    border = Color3.fromRGB(60, 60, 80),
+    pink = Color3.fromRGB(255, 150, 200),
+    purple = Color3.fromRGB(150, 100, 255),
+    lime = Color3.fromRGB(100, 255, 140),
+    cyan = Color3.fromRGB(100, 220, 255),
+    white = Color3.fromRGB(255, 255, 255),
+    textPrimary = Color3.fromRGB(255, 255, 255),
+    textSecondary = Color3.fromRGB(160, 160, 180),
+    textMuted = Color3.fromRGB(100, 100, 120),
+    red = Color3.fromRGB(255, 100, 120),
+    yellow = Color3.fromRGB(255, 210, 60),
+    orange = Color3.fromRGB(255, 160, 60),
+    green = Color3.fromRGB(100, 255, 160)
+}
+
+local wmBg = Drawing.new("Square")
+wmBg.Filled = true
+wmBg.Color = Color3.fromRGB(15, 15, 20)
+wmBg.Transparency = 0.15
+
+local wmAccent = Drawing.new("Square")
+wmAccent.Filled = true
+wmAccent.Color = theme.pink
+
+local wmNever = Drawing.new("Text")
+wmNever.Size = 16
+wmNever.Font = Drawing.Fonts.Plex
+wmNever.Color = theme.white
+wmNever.Outline = true
+wmNever.OutlineColor = Color3.new(0, 0, 0)
+
+local wmWare = Drawing.new("Text")
+wmWare.Size = 16
+wmWare.Font = Drawing.Fonts.Plex
+wmWare.Color = theme.pink
+wmWare.Outline = true
+wmWare.OutlineColor = Color3.new(0, 0, 0)
+
+local wmForsaken = Drawing.new("Text")
+wmForsaken.Size = 16
+wmForsaken.Font = Drawing.Fonts.Plex
+wmForsaken.Color = theme.textSecondary
+wmForsaken.Outline = true
+wmForsaken.OutlineColor = Color3.new(0, 0, 0)
+
+local function newText()
+    local t = Drawing.new("Text")
+    t.Visible = false
+    t.Center = true
+    t.Outline = true
+    t.OutlineColor = Color3.new(0, 0, 0)
+    t.Size = 14
+    t.Font = 2
+    return t
+end
+
+local function createHighlight(target, col)
+    local hl = Instance.new("Highlight")
+    hl.Name = "NW_HL_" .. randomId()
+    hl.Adornee = target
+    hl.FillColor = col
+    hl.OutlineColor = col
+    hl.FillTransparency = 0.72
+    hl.OutlineTransparency = 0.15
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    pcall(function() hl.Parent = core end)
+    if not hl.Parent then pcall(function() hl.Parent = getSafeGui() end) end
+    table.insert(allHighlights, hl)
+    return hl
+end
+
+local function destroyAllHighlights()
+    for _, hl in pairs(allHighlights) do pcall(function() hl:Destroy() end) end
+    allHighlights = {}
+end
+
+local function cleanupCacheEntry(data)
+    if data.hl then pcall(function() data.hl:Destroy() end) end
+    if data.nameTxt then pcall(function() data.nameTxt.Visible = false; data.nameTxt:Remove() end) end
+    if data.hpTxt then pcall(function() data.hpTxt.Visible = false; data.hpTxt:Remove() end) end
+    if data.text then pcall(function() data.text.Visible = false; data.text:Remove() end) end
+end
+
+local function isLocalPlayer(model)
+    if not model then return false end
+    if model.Name == lp.Name then return true end
+    local p = plrs:GetPlayerFromCharacter(model)
+    return p and p == lp
+end
+
+local function isInMapFolder(obj)
+    if not obj or not obj.Parent then return false end
+    local current = obj
+    while current do
+        if current.Name == "Map" and current.Parent == workspace then return true end
+        current = current.Parent
+    end
+    return false
+end
+
+local function getGeneratorTopPos(model)
+    if not model then return nil end
+    local prim = model.PrimaryPart
+    if prim then return prim.Position + Vector3.new(0, prim.Size.Y / 2 + 2.5, 0) end
+    local highestY, sumX, sumZ, count = -math.huge, 0, 0, 0
+    for _, part in pairs(model:GetDescendants()) do
+        if part:IsA("BasePart") then
+            highestY = math.max(highestY, part.Position.Y + part.Size.Y / 2)
+            sumX, sumZ, count = sumX + part.Position.X, sumZ + part.Position.Z, count + 1
+        end
+    end
+    if count > 0 then return Vector3.new(sumX / count, highestY + 1.5, sumZ / count) end
+    return nil
+end
+
+local function getModelCenter(obj)
+    if not obj then return nil end
+    if obj:IsA("Model") then
+        local prim = obj.PrimaryPart
+        if prim then return prim.Position end
+        local s, c = Vector3.new(), 0
+        for _, p in pairs(obj:GetDescendants()) do
+            if p:IsA("BasePart") then s, c = s + p.Position, c + 1 end
+        end
+        if c > 0 then return s / c end
+    elseif obj:IsA("BasePart") then return obj.Position end
+    return nil
+end
+
+local function getModelHeight(obj)
+    if not obj then return 3 end
+    if obj:IsA("Model") then
+        local mn, mx = math.huge, -math.huge
+        for _, p in pairs(obj:GetDescendants()) do
+            if p:IsA("BasePart") then
+                mn, mx = math.min(mn, p.Position.Y - p.Size.Y/2), math.max(mx, p.Position.Y + p.Size.Y/2)
+            end
+        end
+        if mx > -math.huge then return mx - mn end
+    elseif obj:IsA("BasePart") then return obj.Size.Y end
+    return 3
+end
+
+local function getTopPos(obj)
+    local c = getModelCenter(obj)
+    if not c then return nil end
+    return c + Vector3.new(0, getModelHeight(obj)/2 + 0.5, 0)
+end
+
+local function getBottomPos(obj)
+    local c = getModelCenter(obj)
+    if not c then return nil end
+    return c - Vector3.new(0, getModelHeight(obj)/2 + 0.3, 0)
+end
+
+local function toScreen(pos)
+    local v, vis = cam:WorldToViewportPoint(pos)
+    return Vector2.new(v.X, v.Y), vis and v.Z > 0
+end
+
+local function getDist(pos)
+    local c = lp.Character
+    if not c then return 999 end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not r then return 999 end
+    return math.floor((r.Position - pos).Magnitude)
+end
+
+local function getDisplayName(model)
+    if not model then return "???" end
+    local p = plrs:FindFirstChild(model.Name)
+    if p then return p.DisplayName or p.Name end
+    return model.Name
+end
+
+local function setupPlayer(model, isKiller)
+    if not model or cache[model] or not model:IsA("Model") or isLocalPlayer(model) then return end
+    cache[model] = { hl = createHighlight(model, isKiller and theme.red or theme.green), nameTxt = newText(), hpTxt = newText(), objType = "player", isKiller = isKiller }
+end
+
+local function setupGenerator(model)
+    if not model or cache[model] or not model:IsA("Model") then return end
+    cache[model] = { hl = createHighlight(model, theme.yellow), text = newText(), objType = "generator" }
+end
+
+local function setupMapTool(obj)
+    if not obj or cache[obj] then return end
+    cache[obj] = { hl = createHighlight(obj, theme.cyan), text = newText(), objType = "maptool" }
+end
+
+local function setupTool(obj)
+    if not obj or cache[obj] then return end
+    cache[obj] = { hl = createHighlight(obj, theme.lime), text = newText(), objType = "tool" }
+end
+
+local function setupToolSpawn(part)
+    if not part or cache[part] or not part:IsA("BasePart") then return end
+    cache[part] = { text = newText(), objType = "toolspawn" }
+end
+
+local function setupIngame(model)
+    if not model or cache[model] or not model:IsA("Model") or model.Name == "Map" then return end
+    local hl = createHighlight(model, theme.lime)
+    hl.OutlineColor = theme.white
+    cache[model] = { hl = hl, text = newText(), objType = "ingame" }
+end
+
+local toolNames = {"BloxyCola","Medkit","MedKit","Flashlight","Key","Toolbox","Battery"}
+local function isToolName(n)
+    for _,t in pairs(toolNames) do if n == t or n:lower():find(t:lower()) then return true end end
+    return false
+end
+
+local function scanAll()
+    local pf = workspace:FindFirstChild("Players")
+    if pf then
+        local s = pf:FindFirstChild("Survivors")
+        if s then for _,ch in pairs(s:GetChildren()) do if ch:IsA("Model") and not isLocalPlayer(ch) then setupPlayer(ch, false) end end end
+        local k = pf:FindFirstChild("Killers")
+        if k then for _,ch in pairs(k:GetChildren()) do if ch:IsA("Model") and not isLocalPlayer(ch) then setupPlayer(ch, true) end end end
+    end
+    local mf = workspace:FindFirstChild("Map")
+    if mf then
+        local ig = mf:FindFirstChild("Ingame")
+        if ig then
+            for _,ch in pairs(ig:GetChildren()) do if ch:IsA("Model") and ch.Name ~= "Map" then setupIngame(ch) end end
+            local mi = ig:FindFirstChild("Map")
+            if mi then
+                for _,ch in pairs(mi:GetChildren()) do
+                    if ch:IsA("Model") then
+                        if ch.Name == "Generator" then setupGenerator(ch)
+                        elseif isToolName(ch.Name) then setupMapTool(ch) end
+                    end
+                end
+            end
+        end
+        local t = mf:FindFirstChild("Tools")
+        if t then for _,v in pairs(t:GetChildren()) do setupTool(v) end end
+    end
+end
+
+local function connectWatchers()
+    local pf = workspace:FindFirstChild("Players")
+    if pf then
+        local s = pf:FindFirstChild("Survivors")
+        if s then table.insert(conns, s.ChildAdded:Connect(function(ch) task.wait(0.1); if ch:IsA("Model") and not isLocalPlayer(ch) then setupPlayer(ch, false) end end)) end
+        local k = pf:FindFirstChild("Killers")
+        if k then table.insert(conns, k.ChildAdded:Connect(function(ch) task.wait(0.1); if ch:IsA("Model") and not isLocalPlayer(ch) then setupPlayer(ch, true) end end)) end
+    end
+    table.insert(conns, workspace.ChildAdded:Connect(function(ch) task.wait(0.2); if ch.Name == "Players" or ch.Name == "Map" then scanAll() end end))
+end
+
+local function initStamina()
+    pcall(function()
+        local p = rep:FindFirstChild("Systems")
+        if p then p = p:FindFirstChild("Character") end
+        if p then p = p:FindFirstChild("Game") end
+        if p then p = p:FindFirstChild("Sprinting") end
+        if p then
+            staminaModule = require(p)
+            originalStaminaValues = {
+                MaxStamina = staminaModule.MaxStamina, MinStamina = staminaModule.MinStamina,
+                StaminaGain = staminaModule.StaminaGain, StaminaLoss = staminaModule.StaminaLoss,
+                SprintSpeed = staminaModule.SprintSpeed, StaminaLossDisabled = staminaModule.StaminaLossDisabled
+            }
+        end
+    end)
+end
+
+local function applyStaminaSettings()
+    if not staminaModule then initStamina() end
+    if not staminaModule then return end
+    if cfg.infStamina then
+        staminaModule.MaxStamina = staminaSettings.MaxStamina
+        staminaModule.MinStamina = staminaSettings.MinStamina
+        staminaModule.StaminaGain = staminaSettings.StaminaGain
+        staminaModule.StaminaLoss = staminaSettings.StaminaLoss
+        staminaModule.SprintSpeed = staminaSettings.SprintSpeed
+        staminaModule.StaminaLossDisabled = true
+    elseif originalStaminaValues then
+        for k,v in pairs(originalStaminaValues) do staminaModule[k] = v end
+    end
+end
+
+local function updateStaminaCounter()
+    pcall(function()
+        local pg = lp:FindFirstChild("PlayerGui")
+        if pg then
+            local t = pg:FindFirstChild("TemporaryUI")
+            if t then
+                local c = t:FindFirstChild("CenterStaminaCounter")
+                if c then c.Visible = cfg.showStaminaCounter end
+            end
+        end
+    end)
+end
+
+-- RENDER LOOP WITH DEAD OBJECT CLEANUP
+local renderConn = run.RenderStepped:Connect(function()
+    if unloaded then return end
+
+    if cfg.watermark then
+        wmNever.Text = "Never"
+        wmNever.Position = Vector2.new(18, 18)
+        local w1 = wmNever.TextBounds.X
+        wmWare.Text = "Ware"
+        wmWare.Position = Vector2.new(18 + w1, 18)
+        local w2 = wmWare.TextBounds.X
+        wmForsaken.Text = " | " .. os.date("%H:%M:%S") .. " | " .. execName
+        wmForsaken.Position = Vector2.new(18 + w1 + w2, 18)
+        local w3 = wmForsaken.TextBounds.X
+        local total = w1 + w2 + w3 + 16
+        wmBg.Size = Vector2.new(total, 26)
+        wmBg.Position = Vector2.new(10, 10)
+        wmAccent.Size = Vector2.new(total, 2)
+        wmAccent.Position = Vector2.new(10, 10)
+        wmBg.Visible, wmAccent.Visible = true, true
+        wmNever.Visible, wmWare.Visible, wmForsaken.Visible = true, true, true
+    else
+        wmBg.Visible, wmAccent.Visible = false, false
+        wmNever.Visible, wmWare.Visible, wmForsaken.Visible = false, false, false
+    end
+
+    -- Collect dead objects first
+    local toRemove = {}
+    for obj, data in pairs(cache) do
+        local isDead = false
+        if not obj then
+            isDead = true
+        else
+            local parentOk = false
+            pcall(function() parentOk = obj.Parent ~= nil end)
+            if not parentOk then isDead = true end
+        end
+        
+        if isDead then
+            table.insert(toRemove, obj)
+        end
+    end
+    
+    -- Remove dead objects and cleanup their drawings
+    for _, obj in pairs(toRemove) do
+        local data = cache[obj]
+        if data then
+            cleanupCacheEntry(data)
+        end
+        cache[obj] = nil
+    end
+
+    -- Render alive objects
+    for obj, data in pairs(cache) do
+        if data.objType == "player" and isLocalPlayer(obj) then
+            if data.hl then data.hl.Enabled = false end
+            if data.nameTxt then data.nameTxt.Visible = false end
+            if data.hpTxt then data.hpTxt.Visible = false end
+            continue
+        end
+
+        -- Check if player is dead
+        if data.objType == "player" then
+            local hum = obj:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then
+                if data.hl then data.hl.Enabled = false end
+                if data.nameTxt then data.nameTxt.Visible = false end
+                if data.hpTxt then data.hpTxt.Visible = false end
+                continue
+            end
+        end
+
+        if (data.objType == "tool" or data.objType == "maptool") and not isInMapFolder(obj) then
+            if data.hl then data.hl.Enabled = false end
+            if data.text then data.text.Visible = false end
+            continue
+        end
+
+        local centerPos = getModelCenter(obj)
+        if not centerPos then
+            if data.nameTxt then data.nameTxt.Visible = false end
+            if data.hpTxt then data.hpTxt.Visible = false end
+            if data.text then data.text.Visible = false end
+            continue
+        end
+
+        local dist = getDist(centerPos)
+
+        if data.objType == "player" then
+            local enabled = data.isKiller and cfg.killersEsp or cfg.playersEsp
+            local topPos, botPos = getTopPos(obj), getBottomPos(obj)
+            local sT, vT, sB, vB = Vector2.new(), false, Vector2.new(), false
+            if topPos then sT, vT = toScreen(topPos) end
+            if botPos then sB, vB = toScreen(botPos) end
+            local vis = vT or vB
+
+            if data.hl then data.hl.Enabled = enabled end
+            data.nameTxt.Visible = vis and enabled
+            data.hpTxt.Visible = vis and enabled
+
+            if vis and enabled then
+                local dn = getDisplayName(obj)
+                local hp, mhp = 100, 100
+                local hum = obj:FindFirstChildOfClass("Humanoid")
+                if hum then hp, mhp = math.floor(hum.Health), math.floor(hum.MaxHealth) end
+                if vT then
+                    data.nameTxt.Position = sT - Vector2.new(0, 8)
+                    data.nameTxt.Text = dn .. " [" .. dist .. "m]"
+                    data.nameTxt.Color = data.isKiller and theme.red or theme.white
+                end
+                if vB then
+                    data.hpTxt.Position = sB + Vector2.new(0, 8)
+                    data.hpTxt.Text = hp .. "/" .. mhp .. " HP"
+                    data.hpTxt.Color = theme.white
+                end
+            end
+
+        elseif data.objType == "generator" then
+            local enabled = cfg.generatorEsp
+            local topPos = getGeneratorTopPos(obj)
+            local scr, vis = Vector2.new(), false
+            if topPos then scr, vis = toScreen(topPos) end
+
+            if vis and enabled then
+                local prog = 0
+                local pV = obj:FindFirstChild("Progress")
+                if pV then prog = type(pV.Value) == "number" and pV.Value or tonumber(pV.Value) or 0 end
+                prog = math.clamp(prog, 0, 100)
+                local tc = prog >= 100 and theme.green or prog >= 80 and theme.lime or prog >= 50 and theme.yellow or prog >= 25 and theme.orange or theme.red
+                if data.hl then data.hl.Enabled = true; data.hl.FillColor = tc; data.hl.OutlineColor = tc end
+                data.text.Visible = true
+                data.text.Position = scr - Vector2.new(0, 8)
+                data.text.Text = "Generator " .. math.floor(prog) .. "% [" .. dist .. "m]"
+                data.text.Color = tc
+            else
+                if data.hl then data.hl.Enabled = enabled end
+                data.text.Visible = false
+            end
+
+        elseif data.objType == "maptool" or data.objType == "tool" then
+            local enabled = cfg.toolsEsp
+            local topPos = getTopPos(obj)
+            local scr, vis = Vector2.new(), false
+            if topPos then scr, vis = toScreen(topPos) end
+            if data.hl then data.hl.Enabled = enabled and vis end
+            data.text.Visible = vis and enabled
+            if vis and enabled then
+                data.text.Position = scr - Vector2.new(0, 8)
+                data.text.Text = obj.Name .. " [" .. dist .. "m]"
+                data.text.Color = data.objType == "maptool" and theme.cyan or theme.lime
+            end
+
+        elseif data.objType == "toolspawn" then
+            local enabled = cfg.toolSpawnsEsp
+            local topPos = getTopPos(obj)
+            local scr, vis = Vector2.new(), false
+            if topPos then scr, vis = toScreen(topPos) end
+            data.text.Visible = vis and enabled
+            if vis and enabled then
+                data.text.Position = scr - Vector2.new(0, 8)
+                data.text.Text = "Spawn: " .. obj.Name
+                data.text.Color = theme.textSecondary
+            end
+
+        elseif data.objType == "ingame" then
+            local enabled = cfg.ingameEsp
+            local topPos = getTopPos(obj)
+            local scr, vis = Vector2.new(), false
+            if topPos then scr, vis = toScreen(topPos) end
+            if data.hl then data.hl.Enabled = enabled and vis end
+            data.text.Visible = vis and enabled
+            if vis and enabled then
+                data.text.Position = scr - Vector2.new(0, 8)
+                data.text.Text = obj.Name .. " [" .. dist .. "m]"
+                data.text.Color = theme.lime
+            end
+        end
+    end
+end)
+table.insert(conns, renderConn)
+
+task.spawn(function()
+    while not unloaded do
+        task.wait(2)
+        scanAll()
+    end
+end)
+
+-- PUZZLE HELPER
+task.spawn(function()
+    local cachedSolution = nil
+    local cachedHash = ""
+    local stableFrames = 0
+    local lastGridSize = nil
+    
+    local function getGuiInset()
+        local inset = Vector2.new(0, 0)
+        pcall(function()
+            local result = guiService:GetGuiInset()
+            if result and typeof(result) == "Vector2" then
+                inset = result
+            end
+        end)
+        return inset
+    end
+    
+    local function clearPuzzle()
+        for i = 1, #puzzleDrawings do
+            pcall(function() puzzleDrawings[i]:Remove() end)
+        end
+        puzzleDrawings = {}
+    end
+    
+    local function safeSq(pos, size, color, thick, filled, transp)
+        pcall(function()
+            local sq = Drawing.new("Square")
+            sq.Position = pos
+            sq.Size = size
+            sq.Color = color
+            sq.Thickness = thick or 1
+            sq.Filled = filled or false
+            if transp then sq.Transparency = transp end
+            sq.Visible = true
+            table.insert(puzzleDrawings, sq)
+        end)
+    end
+    
+    local function safeLn(from, to, color, thick)
+        pcall(function()
+            local ln = Drawing.new("Line")
+            ln.From = from
+            ln.To = to
+            ln.Color = color
+            ln.Thickness = thick or 1
+            ln.Visible = true
+            table.insert(puzzleDrawings, ln)
+        end)
+    end
+    
+    local function safeTxt(pos, text, color, size, center)
+        pcall(function()
+            local txt = Drawing.new("Text")
+            txt.Position = pos
+            txt.Text = text
+            txt.Color = color
+            txt.Size = size or 14
+            txt.Center = center or false
+            txt.Outline = true
+            txt.OutlineColor = Color3.new(0, 0, 0)
+            txt.Font = 2
+            txt.Visible = true
+            table.insert(puzzleDrawings, txt)
+        end)
+    end
+    
+    while true do
+        task.wait(0.1)
+        if unloaded then break end
+        
+        if not cfg or not cfg.puzzleHelper then
+            clearPuzzle()
+            cachedSolution = nil
+            cachedHash = ""
+            stableFrames = 0
+            lastGridSize = nil
+            continue
+        end
+        
+        local pg = nil
+        pcall(function() pg = lp:FindFirstChild("PlayerGui") end)
+        if not pg then continue end
+        
+        local pui = nil
+        pcall(function() pui = pg:FindFirstChild("PuzzleUI") end)
+        if not pui then
+            clearPuzzle()
+            cachedSolution = nil
+            cachedHash = ""
+            stableFrames = 0
+            lastGridSize = nil
+            continue
+        end
+        
+        local puiEnabled = false
+        pcall(function() puiEnabled = pui.Enabled end)
+        if not puiEnabled then
+            clearPuzzle()
+            cachedSolution = nil
+            cachedHash = ""
+            stableFrames = 0
+            lastGridSize = nil
+            continue
+        end
+        
+        local container, gridHolder, grid = nil, nil, nil
+        pcall(function() container = pui:FindFirstChild("Container") end)
+        if not container then continue end
+        pcall(function() gridHolder = container:FindFirstChild("GridHolder") end)
+        if not gridHolder then continue end
+        pcall(function() grid = gridHolder:FindFirstChild("Grid") end)
+        if not grid then continue end
+        
+        local guiInset = getGuiInset()
+        
+        local gridAbsSize = nil
+        pcall(function() gridAbsSize = gridHolder.AbsoluteSize end)
+        if not gridAbsSize then continue end
+        
+        if lastGridSize then
+            local changed = false
+            pcall(function() changed = math.abs(gridAbsSize.X - lastGridSize.X) > 5 or math.abs(gridAbsSize.Y - lastGridSize.Y) > 5 end)
+            if changed then stableFrames = 0 end
+        end
+        lastGridSize = gridAbsSize
+        stableFrames = stableFrames + 1
+        if stableFrames < 2 then continue end
+        
+        local cells = {}
+        local colorGroups = {}
+        local maxRow, maxCol = 0, 0
+        local puzzleHash = ""
+        local endpointCells = {}
+        
+        local gridChildren = {}
+        pcall(function() gridChildren = grid:GetChildren() end)
+        
+        for _, cell in pairs(gridChildren) do
+            local cellName = ""
+            pcall(function() cellName = cell.Name end)
+            local row, col = cellName:match("^(%d+)-(%d+)$")
+            if not row then continue end
+            row = tonumber(row)
+            col = tonumber(col)
+            if not row or not col then continue end
+            if row > maxRow then maxRow = row end
+            if col > maxCol then maxCol = col end
+            
+            local absPos, absSize = nil, nil
+            pcall(function() absPos = cell.AbsolutePosition; absSize = cell.AbsoluteSize end)
+            if not absPos or not absSize then continue end
+            
+            local adjPos = nil
+            pcall(function() adjPos = absPos + guiInset end)
+            if not adjPos then continue end
+            
+            local ctr = nil
+            pcall(function() ctr = adjPos + absSize / 2 end)
+            if not ctr then continue end
+            
+            local cellData = { name = cellName, row = row, col = col, pos = adjPos, size = absSize, center = ctr }
+            
+            local descs = {}
+            pcall(function() descs = cell:GetDescendants() end)
+            for _, desc in pairs(descs) do
+                local isCircle = false
+                pcall(function() isCircle = desc.Name == "Circle" and desc:IsA("Frame") and desc.Visible end)
+                if isCircle then
+                    local bgColor = nil
+                    pcall(function() bgColor = desc.BackgroundColor3 end)
+                    if not bgColor then break end
+                    local key = math.floor(bgColor.R * 100) .. "_" .. math.floor(bgColor.G * 100) .. "_" .. math.floor(bgColor.B * 100)
+                    puzzleHash = puzzleHash .. row .. col .. key
+                    if not colorGroups[key] then colorGroups[key] = {color = bgColor, cells = {}} end
+                    table.insert(colorGroups[key].cells, cellData)
+                    endpointCells[row .. "-" .. col] = true
+                    break
+                end
+            end
+            cells[row .. "-" .. col] = cellData
+        end
+        
+        if maxRow == 0 or maxCol == 0 then continue end
+        
+        local pairsList = {}
+        for key, group in pairs(colorGroups) do
+            if #group.cells == 2 then
+                table.insert(pairsList, { key = key, color = group.color, r1 = group.cells[1].row, c1 = group.cells[1].col, r2 = group.cells[2].row, c2 = group.cells[2].col })
+            end
+        end
+        if #pairsList == 0 then continue end
+        
+        local solution = nil
+        if puzzleHash == cachedHash and cachedSolution then
+            solution = cachedSolution
+        else
+            local board = {}
+            for r = 1, maxRow do board[r] = {}; for c = 1, maxCol do board[r][c] = nil end end
+            for _, p in pairs(pairsList) do board[p.r1][p.c1] = p.key; board[p.r2][p.c2] = p.key end
+            
+            local paths = {}
+            local dirs = {{-1,0},{1,0},{0,-1},{0,1}}
+            
+            local function solve(idx)
+                if idx > #pairsList then
+                    for r = 1, maxRow do for c = 1, maxCol do if board[r][c] == nil then return false end end end
+                    return true
+                end
+                local p = pairsList[idx]
+                local sr, sc, er, ec, key = p.r1, p.c1, p.r2, p.c2, p.key
+                paths[key] = {{sr, sc}}
+                local function dfs(r, c, depth)
+                    if depth > maxRow * maxCol then return false end
+                    if r == er and c == ec then
+                        table.insert(paths[key], {r, c})
+                        if solve(idx + 1) then return true end
+                        table.remove(paths[key])
+                        return false
+                    end
+                    for _, dir in pairs(dirs) do
+                        local nr, nc = r + dir[1], c + dir[2]
+                        if nr >= 1 and nr <= maxRow and nc >= 1 and nc <= maxCol then
+                            if (board[nr][nc] == nil) or (nr == er and nc == ec and board[nr][nc] == key) then
+                                local oldVal = board[nr][nc]
+                                board[nr][nc] = key
+                                table.insert(paths[key], {nr, nc})
+                                if dfs(nr, nc, depth + 1) then return true end
+                                table.remove(paths[key])
+                                board[nr][nc] = oldVal
+                            end
+                        end
+                    end
+                    return false
+                end
+                if dfs(sr, sc, 0) then return true end
+                paths[key] = nil
+                return false
+            end
+            
+            if solve(1) then
+                solution = {}
+                for key, path in pairs(paths) do
+                    solution[key] = {}
+                    for i, step in pairs(path) do solution[key][i] = {step[1], step[2]} end
+                end
+                cachedSolution = solution
+                cachedHash = puzzleHash
+            else
+                cachedSolution = nil
+                cachedHash = ""
+            end
+        end
+        
+        clearPuzzle()
+        
+        if solution then
+            for key, path in pairs(solution) do
+                local color = nil
+                for _, p in pairs(pairsList) do if p.key == key then color = p.color break end end
+                if not color or #path == 0 then continue end
+                
+                for i = 1, #path do
+                    local step = path[i]
+                    if not step or not step[1] or not step[2] then continue end
+                    local ck = step[1] .. "-" .. step[2]
+                    local c = cells[ck]
+                    if not c or not c.pos or not c.size or not c.center then continue end
+                    
+                    local isEP = endpointCells[ck]
+                    
+                    safeSq(Vector2.new(c.pos.X - 1, c.pos.Y - 1), Vector2.new(c.size.X + 2, c.size.Y + 2), Color3.new(0, 0, 0), 3, false)
+                    safeSq(Vector2.new(c.pos.X + 1, c.pos.Y + 1), Vector2.new(c.size.X - 2, c.size.Y - 2), color, 3, false)
+                    
+                    if not isEP then
+                        safeSq(Vector2.new(c.pos.X + 4, c.pos.Y + 4), Vector2.new(c.size.X - 8, c.size.Y - 8), color, 1, true, 0.25)
+                        safeTxt(Vector2.new(c.center.X, c.center.Y - 7), tostring(i), Color3.new(1, 1, 1), 16, true)
+                    end
+                    
+                    if i == 1 then
+                        safeTxt(Vector2.new(c.center.X, c.pos.Y - 14), "START", color, 11, true)
+                    end
+                    if i == #path then
+                        safeTxt(Vector2.new(c.center.X, c.pos.Y - 14), "END", color, 11, true)
+                    end
+                    
+                    if i < #path then
+                        local ns = path[i + 1]
+                        if ns and ns[1] and ns[2] then
+                            local nc = cells[ns[1] .. "-" .. ns[2]]
+                            if nc and nc.center then
+                                safeLn(Vector2.new(c.center.X, c.center.Y), Vector2.new(nc.center.X, nc.center.Y), Color3.new(0, 0, 0), 5)
+                                safeLn(Vector2.new(c.center.X, c.center.Y), Vector2.new(nc.center.X, nc.center.Y), color, 3)
+                            end
+                        end
+                    end
+                end
+            end
+        else
+            for _, p in pairs(pairsList) do
+                local c1 = cells[p.r1 .. "-" .. p.c1]
+                local c2 = cells[p.r2 .. "-" .. p.c2]
+                if not c1 or not c2 or not c1.pos or not c2.pos then continue end
+                safeSq(Vector2.new(c1.pos.X + 1, c1.pos.Y + 1), Vector2.new(c1.size.X - 2, c1.size.Y - 2), p.color, 3, false)
+                safeSq(Vector2.new(c2.pos.X + 1, c2.pos.Y + 1), Vector2.new(c2.size.X - 2, c2.size.Y - 2), p.color, 3, false)
+            end
+        end
+        lastPuzzleState = true
+    end
+end)
+
+task.spawn(function()
+    while not unloaded do
+        task.wait(30)
+        if not Security.FullCheck() then unloaded = true break end
+        local ok = CheckExecutor()
+        if not ok then unloaded = true break end
+    end
+end)
+
+task.spawn(function()
+    while not unloaded do
+        task.wait(0.5)
+        updateStaminaCounter()
+        if cfg.infStamina then applyStaminaSettings() end
+    end
+end)
+
+initStamina()
+
+local Library = {}
+
+function Library:CreateWindow()
+    local Win = {}
+
+    local Main = Instance.new("Frame", mainGui)
+    Main.Size = UDim2.new(0, 580, 0, 400)
+    Main.Position = UDim2.fromScale(0.5, 0.5)
+    Main.AnchorPoint = Vector2.new(0.5, 0.5)
+    Main.BackgroundColor3 = theme.bg
+    Main.BackgroundTransparency = 0
+    Main.Visible = false
+    Main.ZIndex = 10
+    Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
+    local ms = Instance.new("UIStroke", Main)
+    ms.Color = theme.border
+    ms.Thickness = 1
+    ms.Transparency = 0.3
+
+    local TopBar = Instance.new("Frame", Main)
+    TopBar.Size = UDim2.new(1, 0, 0, 52)
+    TopBar.BackgroundColor3 = theme.bgLight
+    TopBar.BackgroundTransparency = 0
+    TopBar.ZIndex = 12
+    Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 16)
+
+    local TFix = Instance.new("Frame", TopBar)
+    TFix.Size = UDim2.new(1, 0, 0, 16)
+    TFix.Position = UDim2.new(0, 0, 1, -16)
+    TFix.BackgroundColor3 = theme.bgLight
+    TFix.BackgroundTransparency = 0
+    TFix.BorderSizePixel = 0
+    TFix.ZIndex = 12
+
+    local AccLine = Instance.new("Frame", TopBar)
+    AccLine.Size = UDim2.new(1, 0, 0, 1)
+    AccLine.Position = UDim2.new(0, 0, 1, -1)
+    AccLine.BorderSizePixel = 0
+    AccLine.BackgroundColor3 = theme.pink
+    AccLine.BackgroundTransparency = 0.5
+    AccLine.ZIndex = 13
+
+    local LogoN = Instance.new("TextLabel", TopBar)
+    LogoN.Size = UDim2.new(0, 55, 1, 0)
+    LogoN.Position = UDim2.new(0, 16, 0, 0)
+    LogoN.BackgroundTransparency = 1
+    LogoN.Text = "Never"
+    LogoN.TextColor3 = theme.white
+    LogoN.TextSize = 20
+    LogoN.Font = Enum.Font.GothamBlack
+    LogoN.TextXAlignment = Enum.TextXAlignment.Left
+    LogoN.ZIndex = 15
+
+    local LogoW = Instance.new("TextLabel", TopBar)
+    LogoW.Size = UDim2.new(0, 50, 1, 0)
+    LogoW.Position = UDim2.new(0, 71, 0, 0)
+    LogoW.BackgroundTransparency = 1
+    LogoW.Text = "Ware"
+    LogoW.TextColor3 = theme.pink
+    LogoW.TextSize = 20
+    LogoW.Font = Enum.Font.GothamBlack
+    LogoW.TextXAlignment = Enum.TextXAlignment.Left
+    LogoW.ZIndex = 15
+
+    local TitleL = Instance.new("TextLabel", TopBar)
+    TitleL.Size = UDim2.new(0, 100, 1, 0)
+    TitleL.Position = UDim2.new(0, 125, 0, 0)
+    TitleL.BackgroundTransparency = 1
+    TitleL.Text = "Forsaken"
+    TitleL.TextColor3 = theme.textSecondary
+    TitleL.TextSize = 14
+    TitleL.Font = Enum.Font.GothamMedium
+    TitleL.TextXAlignment = Enum.TextXAlignment.Left
+    TitleL.ZIndex = 15
+
+    local CloseBtn = Instance.new("TextButton", TopBar)
+    CloseBtn.Size = UDim2.new(0, 32, 0, 32)
+    CloseBtn.Position = UDim2.new(1, -44, 0.5, 0)
+    CloseBtn.AnchorPoint = Vector2.new(0, 0.5)
+    CloseBtn.BackgroundColor3 = theme.red
+    CloseBtn.BackgroundTransparency = 0.8
+    CloseBtn.Text = "x"
+    CloseBtn.TextColor3 = theme.red
+    CloseBtn.TextSize = 20
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.AutoButtonColor = false
+    CloseBtn.ZIndex = 15
+    Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 8)
+    CloseBtn.MouseEnter:Connect(function() tweens:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundTransparency = 0.5}):Play() end)
+    CloseBtn.MouseLeave:Connect(function() tweens:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundTransparency = 0.8}):Play() end)
+    CloseBtn.MouseButton1Click:Connect(function() Main.Visible = false end)
+
+    local dragging, dragStart, startPos
+    TopBar.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging, dragStart, startPos = true, i.Position, Main.Position end end)
+    uis.InputChanged:Connect(function(i) if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then local d = i.Position - dragStart; Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end)
+    uis.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+
+    local SideBar = Instance.new("Frame", Main)
+    SideBar.Size = UDim2.new(0, 140, 1, -62)
+    SideBar.Position = UDim2.new(0, 8, 0, 56)
+    SideBar.BackgroundColor3 = theme.bgLight
+    SideBar.BackgroundTransparency = 0.3
+    SideBar.ZIndex = 12
+    Instance.new("UICorner", SideBar).CornerRadius = UDim.new(0, 12)
+
+    local TabList = Instance.new("Frame", SideBar)
+    TabList.Size = UDim2.new(1, -12, 1, -12)
+    TabList.Position = UDim2.new(0, 6, 0, 6)
+    TabList.BackgroundTransparency = 1
+    TabList.ZIndex = 13
+    Instance.new("UIListLayout", TabList).Padding = UDim.new(0, 4)
+    Instance.new("UIPadding", TabList).PaddingTop = UDim.new(0, 4)
+
+    local Content = Instance.new("Frame", Main)
+    Content.Size = UDim2.new(1, -166, 1, -70)
+    Content.Position = UDim2.new(0, 156, 0, 60)
+    Content.BackgroundTransparency = 1
+    Content.ZIndex = 12
+
+    Win.Main = Main
+
+    function Win:Tab(name)
+        local Tab = {}
+        local TabBtn = Instance.new("TextButton", TabList)
+        TabBtn.Size = UDim2.new(0, 126, 0, 34)
+        TabBtn.BackgroundColor3 = theme.bg
+        TabBtn.BackgroundTransparency = 0.7
+        TabBtn.Text = name
+        TabBtn.TextColor3 = theme.textSecondary
+        TabBtn.TextSize = 12
+        TabBtn.Font = Enum.Font.GothamMedium
+        TabBtn.AutoButtonColor = false
+        TabBtn.ZIndex = 14
+        Instance.new("UICorner", TabBtn).CornerRadius = UDim.new(0, 8)
+
+        local Ind = Instance.new("Frame", TabBtn)
+        Ind.Size = UDim2.new(0, 3, 0.6, 0)
+        Ind.Position = UDim2.new(0, 0, 0.2, 0)
+        Ind.BackgroundColor3 = theme.pink
+        Ind.BackgroundTransparency = 1
+        Ind.BorderSizePixel = 0
+        Ind.ZIndex = 15
+        Instance.new("UICorner", Ind).CornerRadius = UDim.new(0, 2)
+
+        TabBtn.MouseEnter:Connect(function() if not TabBtn:GetAttribute("Active") then tweens:Create(TabBtn, TweenInfo.new(0.12), {BackgroundTransparency = 0.5}):Play() end end)
+        TabBtn.MouseLeave:Connect(function() if not TabBtn:GetAttribute("Active") then tweens:Create(TabBtn, TweenInfo.new(0.12), {BackgroundTransparency = 0.7}):Play() end end)
+
+        local Page = Instance.new("ScrollingFrame", Content)
+        Page.Size = UDim2.fromScale(1, 1)
+        Page.Visible = false
+        Page.BackgroundTransparency = 1
+        Page.ScrollBarThickness = 3
+        Page.ScrollBarImageColor3 = theme.pink
+        Page.ScrollBarImageTransparency = 0.3
+        Page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        Page.CanvasSize = UDim2.new(0, 0, 0, 0)
+        Page.ZIndex = 13
+        Instance.new("UIListLayout", Page).Padding = UDim.new(0, 4)
+        Instance.new("UIPadding", Page).PaddingRight = UDim.new(0, 8)
+
+        TabBtn.MouseButton1Click:Connect(function()
+            for _, v in pairs(TabList:GetChildren()) do
+                if v:IsA("TextButton") then
+                    v:SetAttribute("Active", false)
+                    tweens:Create(v, TweenInfo.new(0.12), {BackgroundTransparency = 0.7, TextColor3 = theme.textSecondary}):Play()
+                    local ind = v:FindFirstChild("Frame")
+                    if ind then tweens:Create(ind, TweenInfo.new(0.12), {BackgroundTransparency = 1}):Play() end
+                end
+            end
+            for _, v in pairs(Content:GetChildren()) do if v:IsA("ScrollingFrame") then v.Visible = false end end
+            TabBtn:SetAttribute("Active", true)
+            tweens:Create(TabBtn, TweenInfo.new(0.12), {BackgroundTransparency = 0.4, TextColor3 = theme.white}):Play()
+            tweens:Create(Ind, TweenInfo.new(0.12), {BackgroundTransparency = 0}):Play()
+            Page.Visible = true
+        end)
+
+        function Tab:Label(txt, color)
+            local L = Instance.new("TextLabel", Page)
+            L.Size = UDim2.new(1, 0, 0, 20)
+            L.BackgroundTransparency = 1
+            L.Text = "  " .. txt
+            L.TextColor3 = color or theme.textSecondary
+            L.Font = Enum.Font.GothamMedium
+            L.TextSize = 11
+            L.TextXAlignment = Enum.TextXAlignment.Left
+            L.ZIndex = 14
+        end
+
+        function Tab:Toggle(txt, cb, def)
+            local on = def or false
+            local F = Instance.new("TextButton", Page)
+            F.Size = UDim2.new(1, 0, 0, 38)
+            F.BackgroundColor3 = theme.bgLight
+            F.BackgroundTransparency = 0.6
+            F.Text = ""
+            F.AutoButtonColor = false
+            F.ZIndex = 14
+            Instance.new("UICorner", F).CornerRadius = UDim.new(0, 8)
+            F.MouseEnter:Connect(function() tweens:Create(F, TweenInfo.new(0.1), {BackgroundTransparency = 0.4}):Play() end)
+            F.MouseLeave:Connect(function() tweens:Create(F, TweenInfo.new(0.1), {BackgroundTransparency = 0.6}):Play() end)
+
+            local L = Instance.new("TextLabel", F)
+            L.Text = txt
+            L.Size = UDim2.new(1, -70, 1, 0)
+            L.Position = UDim2.new(0, 12, 0, 0)
+            L.BackgroundTransparency = 1
+            L.TextColor3 = theme.textPrimary
+            L.Font = Enum.Font.Gotham
+            L.TextSize = 12
+            L.TextXAlignment = Enum.TextXAlignment.Left
+            L.ZIndex = 15
+
+            local S = Instance.new("Frame", F)
+            S.Size = UDim2.new(0, 42, 0, 22)
+            S.Position = UDim2.new(1, -54, 0.5, 0)
+            S.AnchorPoint = Vector2.new(0, 0.5)
+            S.BackgroundColor3 = on and theme.pink or theme.bg
+            S.BackgroundTransparency = 0.3
+            S.ZIndex = 15
+            Instance.new("UICorner", S).CornerRadius = UDim.new(1, 0)
+
+            local D = Instance.new("Frame", S)
+            D.Size = UDim2.new(0, 16, 0, 16)
+            D.Position = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+            D.AnchorPoint = Vector2.new(0, 0.5)
+            D.BackgroundColor3 = theme.white
+            D.ZIndex = 16
+            Instance.new("UICorner", D).CornerRadius = UDim.new(1, 0)
+
+            F.MouseButton1Click:Connect(function()
+                on = not on
+                tweens:Create(D, TweenInfo.new(0.15), {Position = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)}):Play()
+                tweens:Create(S, TweenInfo.new(0.15), {BackgroundColor3 = on and theme.pink or theme.bg}):Play()
+                cb(on)
+            end)
+            if def then cb(true) end
+        end
+
+        function Tab:Slider(txt, min, max, def, cb)
+            local val = def
+            local F = Instance.new("Frame", Page)
+            F.Size = UDim2.new(1, 0, 0, 52)
+            F.BackgroundColor3 = theme.bgLight
+            F.BackgroundTransparency = 0.6
+            F.ZIndex = 14
+            Instance.new("UICorner", F).CornerRadius = UDim.new(0, 8)
+            local L = Instance.new("TextLabel", F)
+            L.Text = txt; L.Size = UDim2.new(1, -60, 0, 20); L.Position = UDim2.new(0, 12, 0, 6); L.BackgroundTransparency = 1; L.TextColor3 = theme.textPrimary; L.Font = Enum.Font.Gotham; L.TextSize = 12; L.TextXAlignment = Enum.TextXAlignment.Left; L.ZIndex = 15
+            local V = Instance.new("TextLabel", F)
+            V.Text = tostring(def); V.Size = UDim2.new(0, 45, 0, 20); V.Position = UDim2.new(1, -55, 0, 6); V.BackgroundTransparency = 1; V.TextColor3 = theme.pink; V.Font = Enum.Font.GothamBold; V.TextSize = 12; V.TextXAlignment = Enum.TextXAlignment.Right; V.ZIndex = 15
+            local Bar = Instance.new("Frame", F)
+            Bar.Size = UDim2.new(1, -24, 0, 6); Bar.Position = UDim2.new(0, 12, 0, 36); Bar.BackgroundColor3 = theme.bg; Bar.BackgroundTransparency = 0.3; Bar.ZIndex = 15; Instance.new("UICorner", Bar).CornerRadius = UDim.new(1, 0)
+            local Fill = Instance.new("Frame", Bar)
+            Fill.Size = UDim2.new((def-min)/(max-min), 0, 1, 0); Fill.BackgroundColor3 = theme.pink; Fill.BackgroundTransparency = 0.2; Fill.ZIndex = 16; Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+            local Knob = Instance.new("Frame", Fill)
+            Knob.Size = UDim2.new(0, 12, 0, 12); Knob.Position = UDim2.new(1, -6, 0.5, 0); Knob.AnchorPoint = Vector2.new(0, 0.5); Knob.BackgroundColor3 = theme.white; Knob.ZIndex = 17; Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+            local T = Instance.new("TextButton", Bar)
+            T.Size = UDim2.fromScale(1, 1); T.BackgroundTransparency = 1; T.Text = ""; T.ZIndex = 18
+            local drag = false
+            T.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = true end end)
+            uis.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end end)
+            uis.InputChanged:Connect(function(i) if drag and i.UserInputType == Enum.UserInputType.MouseMovement then local pct = math.clamp((i.Position.X - Bar.AbsolutePosition.X) / Bar.AbsoluteSize.X, 0, 1); Fill.Size = UDim2.new(pct, 0, 1, 0); val = math.floor(min + (max - min) * pct); V.Text = tostring(val); cb(val) end end)
+            cb(def)
+        end
+
+        function Tab:Button(txt, cb)
+            local B = Instance.new("TextButton", Page)
+            B.Size = UDim2.new(1, 0, 0, 36); B.BackgroundColor3 = theme.pink; B.BackgroundTransparency = 0.7; B.Text = txt; B.TextColor3 = theme.white; B.Font = Enum.Font.GothamMedium; B.TextSize = 12; B.AutoButtonColor = false; B.ZIndex = 14; Instance.new("UICorner", B).CornerRadius = UDim.new(0, 8)
+            B.MouseEnter:Connect(function() tweens:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.4}):Play() end)
+            B.MouseLeave:Connect(function() tweens:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.7}):Play() end)
+            B.MouseButton1Click:Connect(function() tweens:Create(B, TweenInfo.new(0.05), {BackgroundTransparency = 0.2}):Play(); task.wait(0.05); tweens:Create(B, TweenInfo.new(0.1), {BackgroundTransparency = 0.7}):Play(); pcall(cb) end)
+        end
+
+        function Tab:Separator()
+            local S = Instance.new("Frame", Page)
+            S.Size = UDim2.new(1, -16, 0, 1); S.Position = UDim2.new(0, 8, 0, 0); S.BackgroundColor3 = theme.border; S.BackgroundTransparency = 0.5; S.BorderSizePixel = 0; S.ZIndex = 14
+        end
+
+        return Tab
+    end
+    return Win
+end
+
+local function unloadAll()
+    unloaded = true
+    for i = 1, #puzzleDrawings do pcall(function() puzzleDrawings[i]:Remove() end) end
+    puzzleDrawings = {}
+    if originalStaminaValues and staminaModule then pcall(function() for k, v in pairs(originalStaminaValues) do staminaModule[k] = v end end) end
+    for _, c in pairs(conns) do pcall(function() c:Disconnect() end) end
+    for _, d in pairs(cache) do cleanupCacheEntry(d) end
+    cache = {}
+    destroyAllHighlights()
+    pcall(function() wmBg:Remove() end)
+    pcall(function() wmAccent:Remove() end)
+    pcall(function() wmNever:Remove() end)
+    pcall(function() wmWare:Remove() end)
+    pcall(function() wmForsaken:Remove() end)
+    pcall(function() mainGui:Destroy() end)
+end
+
+local Win = Library:CreateWindow()
+
+local EspTab = Win:Tab("ESP")
+EspTab:Label("Players")
+EspTab:Toggle("Survivors ESP", function(v) cfg.playersEsp = v end, true)
+EspTab:Toggle("Killers ESP", function(v) cfg.killersEsp = v end, true)
+EspTab:Separator()
+EspTab:Label("World")
+EspTab:Toggle("Generators ESP", function(v) cfg.generatorEsp = v end, true)
+EspTab:Toggle("Tools ESP", function(v) cfg.toolsEsp = v end, true)
+EspTab:Toggle("Tool Spawns ESP", function(v) cfg.toolSpawnsEsp = v end)
+EspTab:Toggle("Ingame Models", function(v) cfg.ingameEsp = v end, true)
+
+local VisTab = Win:Tab("Visuals")
+VisTab:Label("Interface")
+VisTab:Toggle("Watermark", function(v) cfg.watermark = v end, true)
+VisTab:Separator()
+VisTab:Label("Helpers")
+VisTab:Toggle("Puzzle Helper", function(v) cfg.puzzleHelper = v; if not v then for i = 1, #puzzleDrawings do pcall(function() puzzleDrawings[i]:Remove() end) end; puzzleDrawings = {} end end, true)
+
+local MiscTab = Win:Tab("Misc")
+MiscTab:Label("Stamina")
+MiscTab:Toggle("Infinite Stamina", function(v) cfg.infStamina = v; applyStaminaSettings() end)
+MiscTab:Toggle("Stamina Counter", function(v) cfg.showStaminaCounter = v; updateStaminaCounter() end)
+MiscTab:Separator()
+MiscTab:Label("Settings")
+MiscTab:Slider("Max Stamina", 50, 200, 100, function(v) staminaSettings.MaxStamina = v; if cfg.infStamina then applyStaminaSettings() end end)
+MiscTab:Slider("Stamina Gain", 1, 200, 100, function(v) staminaSettings.StaminaGain = v; if cfg.infStamina then applyStaminaSettings() end end)
+MiscTab:Slider("Sprint Speed", 10, 50, 26, function(v) staminaSettings.SprintSpeed = v; if cfg.infStamina then applyStaminaSettings() end end)
+
+local InfoTab = Win:Tab("Info")
+InfoTab:Label("Executor: " .. execName)
+InfoTab:Separator()
+InfoTab:Label("Controls")
+InfoTab:Label("Toggle UI: END or LeftAlt")
+InfoTab:Separator()
+InfoTab:Button("Unload Script", function() unloadAll() end)
+
+table.insert(conns, uis.InputBegan:Connect(function(inp, pr)
+    if pr then return end
+    if inp.KeyCode == Enum.KeyCode.LeftAlt or inp.KeyCode == Enum.KeyCode.End then
+        Win.Main.Visible = not Win.Main.Visible
+    end
+end))
+
+connectWatchers()
+scanAll()
+
+print("Forsaken loaded")
